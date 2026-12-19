@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0f17" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Workout Cam" />
+  <title>Workout Cam Tracker</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Верхняя панель -->
+    <header class="topbar">
+      <div class="topbar-title-wrap">
+        <h1 class="app-title">Workout Cam</h1>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnSync" class="btn btn-warning btn-sm hidden" type="button">
+          Sync (<span id="syncCount">0</span>)
+        </button>
+        <button id="btnRefresh" class="btn btn-icon" type="button" aria-label="Обновить данные" title="Обновить данные">
+          ↻
+        </button>
+        <button id="btnSettings" class="btn btn-icon" type="button" aria-label="Настройки" title="Настройки">
+          ⚙
+        </button>
+      </div>
+    </header>
+
+    <!-- Строка статуса -->
+    <div id="statusBar" class="status-bar" role="status" aria-live="polite">
+      <span id="statusDot" class="status-dot"></span>
+      <span id="statusText">Инициализация…</span>
+    </div>
+
+    <!-- Баннер изолированных битых операций очереди -->
+    <div id="failedOpsBanner" class="failed-ops-banner hidden" role="alert">
+      <span id="failedOpsText" class="failed-ops-text"></span>
+      <button id="btnClearFailedOps" class="btn btn-ghost btn-xs" type="button">Очистить</button>
+    </div>
+
+    <!-- Немодальная плашка таймера отдыха -->
+    <section id="restBanner" class="rest-banner hidden" aria-label="Таймер отдыха">
+      <div class="rest-banner-top">
+        <div class="rest-meta">
+          <span id="restLabel" class="rest-label">Отдых между подходами</span>
+          <span id="restTime" class="rest-time">01:30</span>
+        </div>
+        <div class="rest-controls">
+          <button id="btnRestMinus" class="btn btn-ghost btn-xs" type="button">−15с</button>
+          <button id="btnRestPlus" class="btn btn-ghost btn-xs" type="button">+15с</button>
+          <button id="btnRestStop" class="btn btn-danger btn-xs" type="button">Стоп</button>
+        </div>
+      </div>
+      <div class="rest-progress-track">
+        <div id="restProgressFill" class="rest-progress-fill"></div>
+      </div>
+      <button id="btnRestNext" class="btn btn-primary btn-sm rest-next-btn hidden" type="button"></button>
+    </section>
+
+    <!-- Быстрый ручной запуск отдыха -->
+    <div class="quick-rest-row">
+      <span class="quick-rest-title">Отдых:</span>
+      <button class="btn btn-chip" type="button" data-quick-rest="exercise">
+        <span id="quickRestExerciseLabel">45с</span> (между упр.)
+      </button>
+      <button class="btn btn-chip" type="button" data-quick-rest="set">
+        <span id="quickRestSetLabel">90с</span> (между кругами)
+      </button>
+    </div>
+
+    <!-- Вкладки тренировочных дней -->
+    <nav id="dayTabs" class="day-tabs" aria-label="Тренировочные дни"></nav>
+
+    <!-- Основное содержимое -->
+    <main class="main-content">
+      <section id="emptySetup" class="empty-state hidden">
+        <h2>Подключите Google Sheets</h2>
+        <p id="emptySetupDesc">Укажите Web App URL и API Token вашего Google Apps Script в настройках (⚙), чтобы загрузить программу тренировок.</p>
+        <button id="btnOpenSetup" class="btn btn-primary" type="button">Открыть настройки</button>
+      </section>
+
+      <section id="exerciseList" class="exercise-list" aria-label="Упражнения дня"></section>
+
+      <!-- Блок «Сегодня записано» -->
+      <section class="today-section">
+        <div class="section-header">
+          <h2>Сегодня записано</h2>
+          <span id="todaySummary" class="section-meta">0 подходов</span>
+        </div>
+        <div id="todayLogsList" class="today-logs"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Модальное окно подхода -->
+  <div id="setModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modalExerciseTitle">
+    <div class="modal-backdrop" data-close-modal="set"></div>
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <h2 id="modalExerciseTitle" class="modal-title">Упражнение</h2>
+          <div id="modalExerciseTarget" class="modal-subtitle"></div>
+          <div id="modalExerciseNotes" class="modal-notes hidden"></div>
+        </div>
+        <button id="btnCloseSetModal" class="btn btn-icon" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <!-- Переключатель режимов -->
+      <div class="mode-tabs" role="tablist">
+        <button class="mode-tab" type="button" role="tab" data-mode="camera">Камера</button>
+        <button class="mode-tab" type="button" role="tab" data-mode="timer">Таймер</button>
+        <button class="mode-tab" type="button" role="tab" data-mode="manual">Вручную</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Блок режима Камера -->
+        <section id="cameraPanel" class="mode-panel hidden">
+          <div id="cameraStage" class="camera-stage">
+            <video id="cameraVideo" class="camera-video mirrored" playsinline muted autoplay></video>
+            <canvas id="cameraCanvas" class="camera-canvas mirrored"></canvas>
+
+            <div class="camera-hud-top">
+              <div class="hud-pill">
+                <span id="hudStatus">Камера не запущена</span>
+                <span class="hud-sep">•</span>
+                <span id="hudSide">—</span>
+                <span class="hud-sep">•</span>
+                <span id="hudDelegate">—</span>
+              </div>
+              <div class="hud-pill hud-angle-pill">
+                <strong id="hudAngle">—°</strong>
+                <span id="hudThresholds" class="hud-thresholds"></span>
+              </div>
+            </div>
+
+            <div id="cameraCountdownOverlay" class="countdown-overlay hidden">3</div>
+          </div>
+
+          <div id="cameraError" class="inline-error hidden"></div>
+
+          <div class="camera-controls">
+            <button id="btnCameraToggle" class="btn btn-primary" type="button">Старт камеры</button>
+            <button id="btnCameraFlip" class="btn btn-secondary" type="button" title="Переключить камеру">↺ Фронт</button>
+          </div>
+
+          <label class="field-inline">
+            <span>Детектор:</span>
+            <select id="detectorSelect" class="select-input">
+              <option value="squat">Приседания (squat)</option>
+              <option value="pushup">Отжимания / брусья (pushup)</option>
+              <option value="pullup">Подтягивания (pullup)</option>
+              <option value="knee_raise">Подъём коленей (knee_raise)</option>
+            </select>
+          </label>
+        </section>
+
+        <!-- Блок режима Таймер -->
+        <section id="timerPanel" class="mode-panel hidden">
+          <div id="timerDisplayCard" class="timer-card">
+            <div id="timerStateLabel" class="timer-state-label">Готов к старту</div>
+            <div id="timerClock" class="timer-clock">00:00</div>
+          </div>
+          <div class="timer-controls">
+            <button id="btnTimerStart" class="btn btn-primary" type="button">Старт (5с)</button>
+            <button id="btnTimerStop" class="btn btn-danger" type="button" disabled>Стоп</button>
+          </div>
+        </section>
+
+        <!-- Блок счётчика и ручной коррекции -->
+        <section id="counterCard" class="counter-card">
+          <div class="counter-main-row">
+            <button id="btnCountMinus" class="btn btn-counter" type="button" aria-label="Уменьшить на 1">−1</button>
+            <div class="counter-center">
+              <input
+                id="counterValue"
+                class="counter-value-input"
+                type="number"
+                inputmode="numeric"
+                min="0"
+                max="999"
+                step="1"
+                value="0"
+                aria-label="Количество повторений или секунд"
+              />
+              <div id="counterUnit" class="counter-unit">повторений</div>
+            </div>
+            <button id="btnCountPlus" class="btn btn-counter" type="button" aria-label="Увеличить на 1">+1</button>
+          </div>
+          <div class="counter-step-row">
+            <button id="btnCountMinus5" class="btn btn-counter-step" type="button" aria-label="Уменьшить на 5">−5</button>
+            <span class="counter-hint">Нажмите на число для ввода</span>
+            <button id="btnCountPlus5" class="btn btn-counter-step" type="button" aria-label="Увеличить на 5">+5</button>
+          </div>
+        </section>
+
+        <!-- Поле заметки и быстрые теги сторон -->
+        <div class="note-row">
+          <input id="setNoteInput" class="text-input" type="text" placeholder="Заметка к подходу (опционально)" autocomplete="off" />
+          <div class="side-chips">
+            <button class="btn btn-chip" type="button" data-side-chip="Л">Л</button>
+            <button class="btn btn-chip" type="button" data-side-chip="П">П</button>
+          </div>
+        </div>
+
+        <div id="saveError" class="inline-error hidden"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="btnResetCounter" class="btn btn-secondary" type="button">Сброс</button>
+        <button id="btnSaveSet" class="btn btn-success btn-grow" type="button" disabled>Сохранить подход</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальное окно настроек -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-backdrop" data-close-modal="settings"></div>
+    <div class="modal-sheet modal-sheet-compact">
+      <div class="modal-header">
+        <h2 id="settingsModalTitle" class="modal-title">Настройки</h2>
+        <button id="btnCloseSettings" class="btn btn-icon" type="button" aria-label="Закрыть">✕</button>
+      </div>
+
+      <form id="settingsForm" class="modal-body settings-form">
+        <div id="settingsAuthBadge" class="auth-mode-badge pwa">
+          Режим автономной PWA: авторизация по API Token.
+        </div>
+
+        <label class="form-field">
+          <span>Apps Script Web App URL</span>
+          <div class="input-with-btn">
+            <input id="inputApiUrl" class="text-input" type="url" placeholder="https://script.google.com/macros/s/.../exec" required />
+            <button id="btnPasteUrl" class="btn btn-secondary btn-sm" type="button">Вставить</button>
+          </div>
+        </label>
+
+        <label id="tokenFieldWrap" class="form-field">
+          <span>API Token</span>
+          <div class="input-with-btn">
+            <input id="inputToken" class="text-input" type="password" placeholder="Ваш API_TOKEN (initApiToken)" autocomplete="off" required />
+            <button id="btnToggleToken" class="btn btn-secondary btn-sm" type="button">👁</button>
+          </div>
+        </label>
+
+        <div class="settings-divider"></div>
+
+        <label class="toggle-row">
+          <span>Звуковые сигналы</span>
+          <input id="inputSoundEnabled" type="checkbox" />
+        </label>
+
+        <label class="form-field">
+          <span>Задержка старта счёта камеры</span>
+          <select id="inputCameraDelay" class="select-input">
+            <option value="0">Без задержки (0 сек)</option>
+            <option value="3">3 секунды</option>
+            <option value="5">5 секунд</option>
+          </select>
+        </label>
+
+        <div class="settings-divider"></div>
+
+        <label class="toggle-row">
+          <span>Автозапуск отдыха после подхода</span>
+          <input id="inputAutoRest" type="checkbox" />
+        </label>
+
+        <div class="two-col-fields">
+          <label class="form-field">
+            <span>Отдых между подходами (сек)</span>
+            <input id="inputRestSet" class="text-input" type="number" min="5" max="600" step="5" value="90" />
+          </label>
+          <label class="form-field">
+            <span>Между упражнениями (сек)</span>
+            <input id="inputRestExercise" class="text-input" type="number" min="5" max="600" step="5" value="45" />
+          </label>
+        </div>
+
+        <div class="quick-link-box">
+          <button id="btnCopySetupLink" class="btn btn-ghost btn-sm" type="button">
+            Скопировать PWA-инвайт для iPhone (#setup)
+          </button>
+          <button id="btnCopyBotLink" class="btn btn-ghost btn-sm" type="button">
+            Скопировать URL для @BotFather (?api)
+          </button>
+        </div>
+
+        <div id="settingsError" class="inline-error hidden"></div>
+
+        <div class="modal-footer modal-footer-inline">
+          <button id="btnSaveSettings" class="btn btn-primary btn-grow" type="submit">
+            Сохранить и загрузить план
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Всплывающее уведомление (toast) -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
